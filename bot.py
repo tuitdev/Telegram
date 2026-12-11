@@ -315,17 +315,20 @@ async def send_tgs_sticker(
     context: ContextTypes.DEFAULT_TYPE,
     url: str,
     filename: str,
-) -> None:
+    notify_missing: bool = True,
+) -> bool:
   data = cdn.fetch_bytes(url)
   if data is not None and not data.lstrip().startswith(b"<"):
     bio = BytesIO(data)
     bio.name = filename if filename.endswith(".tgs") else f"{filename}.tgs"
     await message.reply_sticker(sticker=bio)
-  else:
+    return True
+  if notify_missing:
     await message.reply_text(
         tr(context, "tgs_missing", url=url),
         parse_mode="Markdown",
     )
+  return False
 
 
 def paged_keyboard(
@@ -629,6 +632,7 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
           context,
           url,
           f"{gname}_Original.tgs",
+          notify_missing=True,
       )
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
@@ -637,6 +641,14 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       if 0 <= idx < len(models):
         m = models[idx]
         await q.answer()
+        tgs_url = cdn.model_tgs_url(gname, m)
+        await send_tgs_sticker(
+            q.message,
+            context,
+            tgs_url,
+            f"{gname}_{m}.tgs",
+            notify_missing=False,
+        )
         await send_photo_or_link(
             q.message,
             context,
