@@ -137,6 +137,15 @@ def tr(context: ContextTypes.DEFAULT_TYPE, key: str, **kwargs: Any) -> str:
   return template.format(**kwargs) if kwargs else template
 
 
+def is_valid_tgs(data: Optional[bytes]) -> bool:
+  if not data or len(data) < 16:
+    return False
+  stripped = data.lstrip()
+  if stripped.startswith(b"<") or stripped.startswith(b"{"):
+    return False
+  return data[:2] == b"\x1f\x8b"
+
+
 class HealthHandler(BaseHTTPRequestHandler):
 
   def do_GET(self) -> None:
@@ -234,7 +243,9 @@ class GiftsCDN:
           continue
         d_gift = str(doc.get("gift", "")).strip().lower()
         d_gid = str(doc.get("giftId", "")).strip()
-        if (lower_name and d_gift == lower_name) or (gift_id and d_gid == gift_id):
+        if (lower_name and d_gift == lower_name) or (
+            gift_id and d_gid == gift_id
+        ):
           m = doc.get("model")
           if m and str(m) not in seen:
             seen.add(str(m))
@@ -246,7 +257,9 @@ class GiftsCDN:
     self.cache[cache_key] = []
     return []
 
-  def _collect_pattern_strings(self, node: Any, out: List[str], seen: set) -> None:
+  def _collect_pattern_strings(
+      self, node: Any, out: List[str], seen: set
+  ) -> None:
     if isinstance(node, str):
       val = node.strip()
       if val and val not in seen:
@@ -401,7 +414,7 @@ async def send_tgs_sticker(
     notify_missing: bool = True,
 ) -> bool:
   data = cdn.fetch_bytes(url)
-  if data is not None and not data.lstrip().startswith(b"<"):
+  if is_valid_tgs(data):
     bio = BytesIO(data)
     bio.name = filename if filename.endswith(".tgs") else f"{filename}.tgs"
     await message.reply_sticker(sticker=bio)
