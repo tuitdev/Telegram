@@ -57,16 +57,16 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "not_found": "Подарок не найден.",
         "nothing_found": "Ничего не найдено.",
         "choose_gift": "Выберите подарок:",
-        "no_patterns": "Для {gift} паттернов нет.",
+        "no_patterns": "Для *{gift}* паттернов в базе не найдено.",
         "patterns_title": "🎨 Паттерны для *{gift}* ({count}):",
-        "patterns_menu_title": "🎨 Паттерны *{gift}*:",
+        "patterns_menu_title": "🎨 Паттерны *{gift}* ({count}):",
         "no_mono": "Монохромные фоны не найдены.",
         "mono_title": "⚫️ Монохромные фоны ({count}):\n{lines}",
         "stats": "Подарков: {gifts}\nМонохромных фонов: {mono}",
         "refreshed": "Кеш обновлён. Подарков: {gifts}",
         "gift_menu": "🎁 *{gift}* (`{gid}`) — моделей: {count}",
         "btn_original": "📦 Оригинал",
-        "btn_patterns": "🎨 Паттерны",
+        "btn_patterns": "🎨 Паттерны ({count})",
         "btn_tgs_orig": "🎞 Стикер Оригинал (.tgs)",
         "btn_lang": "🌐 Язык",
         "orig_label": "📦 *{gift}* (Оригинал)",
@@ -75,7 +75,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "tgs_missing": "🎞 Анимация (.tgs) не найдена на CDN:\n`{url}`",
         "img_missing": "_(Картинка на CDN не найдена, проверьте ссылку выше)_",
         "alert_not_found": "Не найдено",
-        "alert_no_patterns": "Паттернов нет",
+        "alert_no_patterns": "У этого подарка нет паттернов",
         "alert_error": "Ошибка",
         "err_prefix": "Ошибка: {err}",
     },
@@ -101,16 +101,16 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "not_found": "Gift not found.",
         "nothing_found": "Nothing found.",
         "choose_gift": "Choose a gift:",
-        "no_patterns": "No patterns for {gift}.",
+        "no_patterns": "No patterns found for *{gift}*.",
         "patterns_title": "🎨 Patterns for *{gift}* ({count}):",
-        "patterns_menu_title": "🎨 *{gift}* patterns:",
+        "patterns_menu_title": "🎨 *{gift}* patterns ({count}):",
         "no_mono": "No monochrome backdrops found.",
         "mono_title": "⚫️ Monochrome backdrops ({count}):\n{lines}",
         "stats": "Gifts: {gifts}\nMono backdrops: {mono}",
         "refreshed": "Cache refreshed. Gifts: {gifts}",
         "gift_menu": "🎁 *{gift}* (`{gid}`) — {count} models",
         "btn_original": "📦 Original",
-        "btn_patterns": "🎨 Patterns",
+        "btn_patterns": "🎨 Patterns ({count})",
         "btn_tgs_orig": "🎞 Sticker Original (.tgs)",
         "btn_lang": "🌐 Language",
         "orig_label": "📦 *{gift}* (Original)",
@@ -119,7 +119,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "tgs_missing": "🎞 .tgs animation not found on CDN:\n`{url}`",
         "img_missing": "_(Direct image unavailable, check link above)_",
         "alert_not_found": "Not found",
-        "alert_no_patterns": "No patterns",
+        "alert_no_patterns": "No patterns for this gift",
         "alert_error": "Error",
         "err_prefix": "Error: {err}",
     },
@@ -189,14 +189,35 @@ class GiftsCDN:
         return [str(x) for x in entry]
     return []
 
-  def patterns(self, gift_name: str) -> List[str]:
+  def _extract_names(self, entry: Any) -> List[str]:
+    if isinstance(entry, dict):
+      return [str(k) for k in entry.keys()]
+    if isinstance(entry, list):
+      names: List[str] = []
+      for item in entry:
+        if isinstance(item, dict):
+          val = item.get("name") or item.get("title") or item.get("pattern")
+          if val:
+            names.append(str(val))
+        elif item:
+          names.append(str(item))
+      return names
+    return []
+
+  def patterns(self, gift_name: str, gift_id: str = "") -> List[str]:
     data = self.get_json("patterns.json")
     if isinstance(data, dict):
-      entry = data.get(gift_name)
-      if isinstance(entry, dict):
-        return list(entry.keys())
-      if isinstance(entry, list):
-        return [str(x) for x in entry]
+      for key in (gift_name, gift_id):
+        if key and key in data:
+          found = self._extract_names(data[key])
+          if found:
+            return found
+      lower_name = gift_name.strip().lower()
+      for k, v in data.items():
+        if str(k).strip().lower() == lower_name:
+          found = self._extract_names(v)
+          if found:
+            return found
     return []
 
   def mono_backdrops(self) -> List[Dict[str, str]]:
@@ -381,6 +402,7 @@ async def send_gift_menu(
     page: int = 0,
 ) -> InlineKeyboardMarkup:
   models = cdn.models(gname)
+  pats_count = len(cdn.patterns(gname, gid))
   per_page = 8
   pages = max(1, (len(models) + per_page - 1) // per_page)
   page = max(0, min(page, pages - 1))
@@ -392,7 +414,8 @@ async def send_gift_menu(
               tr(context, "btn_original"), callback_data=f"orig|{gid}"
           ),
           InlineKeyboardButton(
-              tr(context, "btn_patterns"), callback_data=f"pats|{gid}|0"
+              tr(context, "btn_patterns", count=pats_count),
+              callback_data=f"pats|{gid}|0",
           ),
       ],
       [
@@ -501,9 +524,11 @@ async def patterns_cmd(
     await update.message.reply_text(tr(context, "not_found"))
     return
   gid, gname = matches[0]
-  pats = cdn.patterns(gname)
+  pats = cdn.patterns(gname, gid)
   if not pats:
-    await update.message.reply_text(tr(context, "no_patterns", gift=gname))
+    await update.message.reply_text(
+        tr(context, "no_patterns", gift=gname), parse_mode="Markdown"
+    )
     return
   items = [(str(i), p) for i, p in enumerate(pats)]
   await update.message.reply_text(
@@ -658,21 +683,21 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "pats":
       gid, page = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
-      pats = cdn.patterns(gname)
+      pats = cdn.patterns(gname, gid)
       if not pats:
         await q.answer(tr(context, "alert_no_patterns"), show_alert=True)
         return
       items = [(str(i), p) for i, p in enumerate(pats)]
       await q.answer()
       await q.message.reply_text(
-          tr(context, "patterns_menu_title", gift=gname),
+          tr(context, "patterns_menu_title", gift=gname, count=len(pats)),
           reply_markup=paged_keyboard(items, page, f"pat|{gid}", f"ppg|{gid}"),
           parse_mode="Markdown",
       )
     elif action == "ppg":
       gid, page = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
-      items = [(str(i), p) for i, p in enumerate(cdn.patterns(gname))]
+      items = [(str(i), p) for i, p in enumerate(cdn.patterns(gname, gid))]
       await q.answer()
       await q.edit_message_reply_markup(
           reply_markup=paged_keyboard(items, page, f"pat|{gid}", f"ppg|{gid}")
@@ -680,7 +705,7 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "pat":
       gid, idx = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
-      pats = cdn.patterns(gname)
+      pats = cdn.patterns(gname, gid)
       if 0 <= idx < len(pats):
         p = pats[idx]
         await q.answer()
