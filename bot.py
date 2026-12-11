@@ -65,10 +65,13 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "gift_menu": "🎁 *{gift}* (`{gid}`) — моделей: {count}",
         "btn_original": "📦 Оригинал",
         "btn_patterns": "🎨 Паттерны",
+        "btn_tgs_orig": "🎞 TGS Оригинал",
         "btn_lang": "🌐 Язык",
         "orig_label": "📦 *{gift}* (Оригинал)",
         "model_label": "🎁 *{gift}* — *{model}*",
         "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "tgs_caption": "🎞 Анимация (.tgs): *{label}*\n`{url}`",
+        "tgs_missing": "🎞 Анимация (.tgs) не найдена на CDN:\n`{url}`",
         "img_missing": "_(Картинка на CDN не найдена, проверьте ссылку выше)_",
         "alert_not_found": "Не найдено",
         "alert_no_patterns": "Паттернов нет",
@@ -107,10 +110,13 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "gift_menu": "🎁 *{gift}* (`{gid}`) — {count} models",
         "btn_original": "📦 Original",
         "btn_patterns": "🎨 Patterns",
+        "btn_tgs_orig": "🎞 TGS Original",
         "btn_lang": "🌐 Language",
         "orig_label": "📦 *{gift}* (Original)",
         "model_label": "🎁 *{gift}* — *{model}*",
         "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "tgs_caption": "🎞 Animation (.tgs): *{label}*\n`{url}`",
+        "tgs_missing": "🎞 .tgs animation not found on CDN:\n`{url}`",
         "img_missing": "_(Direct image unavailable, check link above)_",
         "alert_not_found": "Not found",
         "alert_no_patterns": "No patterns",
@@ -121,7 +127,11 @@ TEXTS: Dict[str, Dict[str, str]] = {
 
 
 def get_lang(context: ContextTypes.DEFAULT_TYPE) -> str:
-  lang = context.user_data.get("lang", "ru") if context and context.user_data else "ru"
+  lang = (
+      context.user_data.get("lang", "ru")
+      if context and context.user_data
+      else "ru"
+  )
   return lang if lang in TEXTS else "ru"
 
 
@@ -210,6 +220,12 @@ class GiftsCDN:
         f"/png/{urllib.parse.quote(model_name)}.png"
     )
 
+  def model_tgs_url(self, gift_name: str, model_name: str) -> str:
+    return (
+        f"{BASE_URL}/models/{urllib.parse.quote(gift_name)}"
+        f"/{urllib.parse.quote(model_name)}.tgs"
+    )
+
   def pattern_url(self, gift_name: str, pattern_name: str) -> str:
     return (
         f"{BASE_URL}/patterns/{urllib.parse.quote(gift_name)}"
@@ -223,6 +239,15 @@ class GiftsCDN:
     if gift_id:
       urls.append(f"{BASE_URL}/originals/{gift_id}.png")
     return urls
+
+  def fetch_bytes(self, url: str) -> Optional[bytes]:
+    try:
+      resp = self.session.get(url, timeout=12)
+      if resp.status_code == 200 and resp.content:
+        return resp.content
+    except Exception as e:
+      logger.warning("Ошибка загрузки %s: %s", url, e)
+    return None
 
   def fetch_image(self, url: str) -> Optional[BytesIO]:
     try:
@@ -281,6 +306,29 @@ async def send_photo_or_link(
   else:
     await message.reply_text(
         f"{caption}\n{tr(context, 'img_missing')}",
+        parse_mode="Markdown",
+    )
+
+
+async def send_tgs_file(
+    message: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    url: str,
+    label: str,
+    filename: str,
+) -> None:
+  data = cdn.fetch_bytes(url)
+  if data is not None and not data.lstrip().startswith(b"<"):
+    bio = BytesIO(data)
+    bio.name = filename if filename.endswith(".tgs") else f"{filename}.tgs"
+    await message.reply_document(
+        document=bio,
+        caption=tr(context, "tgs_caption", label=label, url=url),
+        parse_mode="Markdown",
+    )
+  else:
+    await message.reply_text(
+        tr(context, "tgs_missing", url=url),
         parse_mode="Markdown",
     )
 
@@ -348,7 +396,12 @@ async def send_gift_menu(
           InlineKeyboardButton(
               tr(context, "btn_patterns"), callback_data=f"pats|{gid}|0"
           ),
-      ]
+      ],
+      [
+          InlineKeyboardButton(
+              tr(context, "btn_tgs_orig"), callback_data=f"tgs_orig|{gid}"
+          )
+      ],
   ]
   for i in range(0, len(chunk), 2):
     idx1 = page * per_page + i
@@ -570,6 +623,18 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
           context,
           cdn.original_urls(gid, gname),
           tr(context, "orig_label", gift=gname),
+      )
+    elif action == "tgs_orig":
+      gid = parts[1]
+      gname = cdn.gifts().get(gid, gid)
+      url = cdn.model_tgs_url(gname, "Original")
+      await q.answer()
+      await send_tgs_file(
+          q.message,
+          context,
+          url,
+          f"{gname} — Original",
+          f"{gname}_Original.tgs",
       )
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
