@@ -1,6 +1,8 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import logging
 import os
 import random
+import threading
 import urllib.parse
 from typing import Any, Dict, List, Tuple
 import requests
@@ -28,6 +30,23 @@ MONO_WORDS = (
     "ash",
     "slate",
 )
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+
+  def do_GET(self) -> None:
+    self.send_response(200)
+    self.end_headers()
+    self.wfile.write(b"OK")
+
+  def log_message(self, format: str, *args: Any) -> None:
+    pass
+
+
+def start_health_server() -> None:
+  port = int(os.environ.get("PORT", "10000"))
+  server = HTTPServer(("0.0.0.0", port), HealthHandler)
+  server.serve_forever()
 
 
 class GiftsCDN:
@@ -425,6 +444,8 @@ def main() -> None:
   token = os.environ.get("BOT_TOKEN", "").strip()
   if not token:
     raise RuntimeError("Set BOT_TOKEN environment variable")
+
+  threading.Thread(target=start_health_server, daemon=True).start()
 
   app = Application.builder().token(token).build()
   app.add_handler(CommandHandler("start", start_cmd))
