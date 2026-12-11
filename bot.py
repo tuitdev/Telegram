@@ -41,7 +41,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
             "Команды:\n"
             "/list — список всех подарков\n"
             "/random — случайный подарок и модель\n"
-            "/patterns <подарок> — паттерны подарка\n"
+            "/patterns — общий каталог паттернов\n"
             "/mono — монохромные фоны\n"
             "/stats — статистика базы\n"
             "/refresh — обновить кеш CDN\n"
@@ -53,17 +53,15 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "no_gifts": "Подарки не найдены.",
         "random_model": "🎲 *{gift}* — *{model}*",
         "random_orig": "🎲 *{gift}* (Оригинал)",
-        "patterns_usage": "Использование: /patterns <название подарка>",
         "not_found": "Подарок не найден.",
         "nothing_found": "Ничего не найдено.",
         "choose_gift": "Выберите подарок:",
-        "no_patterns": "Для *{gift}* паттернов в базе не найдено.",
-        "patterns_title": "🎨 Паттерны для *{gift}* ({count}):",
-        "patterns_menu_title": "🎨 Паттерны *{gift}* ({count}):",
+        "no_patterns": "В базе паттернов пока нет.",
+        "patterns_title": "🎨 Все паттерны ({count}):",
         "no_mono": "Монохромные фоны не найдены.",
         "mono_title": "⚫️ Монохромные фоны ({count}):\n{lines}",
-        "stats": "Подарков: {gifts}\nМонохромных фонов: {mono}",
-        "refreshed": "Кеш обновлён. Подарков: {gifts}",
+        "stats": "Подарков: {gifts}\nПаттернов: {patterns}\nМонохромных фонов: {mono}",
+        "refreshed": "Кеш обновлён. Подарков: {gifts}, паттернов: {patterns}",
         "gift_menu": "🎁 *{gift}* (`{gid}`) — моделей: {count}",
         "btn_original": "📦 Оригинал",
         "btn_patterns": "🎨 Паттерны ({count})",
@@ -71,11 +69,11 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "btn_lang": "🌐 Язык",
         "orig_label": "📦 *{gift}* (Оригинал)",
         "model_label": "🎁 *{gift}* — *{model}*",
-        "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "pattern_label": "🎨 Паттерн: *{pattern}*",
         "tgs_missing": "🎞 Анимация (.tgs) не найдена на CDN:\n`{url}`",
         "img_missing": "_(Картинка на CDN не найдена, проверьте ссылку выше)_",
         "alert_not_found": "Не найдено",
-        "alert_no_patterns": "У этого подарка нет паттернов",
+        "alert_no_patterns": "Паттернов в базе нет",
         "alert_error": "Ошибка",
         "err_prefix": "Ошибка: {err}",
     },
@@ -85,7 +83,7 @@ TEXTS: Dict[str, Dict[str, str]] = {
             "Commands:\n"
             "/list — all gifts\n"
             "/random — random gift & model\n"
-            "/patterns <gift> — gift patterns\n"
+            "/patterns — all patterns catalog\n"
             "/mono — monochrome backdrops\n"
             "/stats — index counts\n"
             "/refresh — reload CDN cache\n"
@@ -97,17 +95,15 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "no_gifts": "No gifts found.",
         "random_model": "🎲 *{gift}* — *{model}*",
         "random_orig": "🎲 *{gift}* (Original)",
-        "patterns_usage": "Usage: /patterns <gift name>",
         "not_found": "Gift not found.",
         "nothing_found": "Nothing found.",
         "choose_gift": "Choose a gift:",
-        "no_patterns": "No patterns found for *{gift}*.",
-        "patterns_title": "🎨 Patterns for *{gift}* ({count}):",
-        "patterns_menu_title": "🎨 *{gift}* patterns ({count}):",
+        "no_patterns": "No patterns found in database.",
+        "patterns_title": "🎨 All patterns ({count}):",
         "no_mono": "No monochrome backdrops found.",
         "mono_title": "⚫️ Monochrome backdrops ({count}):\n{lines}",
-        "stats": "Gifts: {gifts}\nMono backdrops: {mono}",
-        "refreshed": "Cache refreshed. Gifts: {gifts}",
+        "stats": "Gifts: {gifts}\nPatterns: {patterns}\nMono backdrops: {mono}",
+        "refreshed": "Cache refreshed. Gifts: {gifts}, patterns: {patterns}",
         "gift_menu": "🎁 *{gift}* (`{gid}`) — {count} models",
         "btn_original": "📦 Original",
         "btn_patterns": "🎨 Patterns ({count})",
@@ -115,11 +111,11 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "btn_lang": "🌐 Language",
         "orig_label": "📦 *{gift}* (Original)",
         "model_label": "🎁 *{gift}* — *{model}*",
-        "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "pattern_label": "🎨 Pattern: *{pattern}*",
         "tgs_missing": "🎞 .tgs animation not found on CDN:\n`{url}`",
         "img_missing": "_(Direct image unavailable, check link above)_",
         "alert_not_found": "Not found",
-        "alert_no_patterns": "No patterns for this gift",
+        "alert_no_patterns": "No patterns in database",
         "alert_error": "Error",
         "err_prefix": "Error: {err}",
     },
@@ -250,21 +246,38 @@ class GiftsCDN:
     self.cache[cache_key] = []
     return []
 
-  def patterns(self, gift_name: str, gift_id: str = "") -> List[str]:
+  def _collect_pattern_strings(self, node: Any, out: List[str], seen: set) -> None:
+    if isinstance(node, str):
+      val = node.strip()
+      if val and val not in seen:
+        seen.add(val)
+        out.append(val)
+    elif isinstance(node, list):
+      for item in node:
+        self._collect_pattern_strings(item, out, seen)
+    elif isinstance(node, dict):
+      for key in ("name", "title", "pattern"):
+        val = node.get(key)
+        if isinstance(val, str) and val.strip() and val.strip() not in seen:
+          seen.add(val.strip())
+          out.append(val.strip())
+      for v in node.values():
+        if isinstance(v, (list, dict)):
+          self._collect_pattern_strings(v, out, seen)
+
+  def all_patterns(self) -> List[str]:
+    cache_key = "all_patterns_list"
+    if cache_key in self.cache:
+      return self.cache[cache_key]
+
     data = self.get_json("patterns.json", optional=True)
-    if isinstance(data, dict):
-      for key in (gift_name, gift_id):
-        if key and key in data:
-          found = self._extract_names(data[key])
-          if found:
-            return found
-      lower_name = gift_name.strip().lower()
-      for k, v in data.items():
-        if str(k).strip().lower() == lower_name:
-          found = self._extract_names(v)
-          if found:
-            return found
-    return []
+    out: List[str] = []
+    seen = set()
+    if data is not None:
+      self._collect_pattern_strings(data, out, seen)
+    out.sort(key=lambda s: s.lower())
+    self.cache[cache_key] = out
+    return out
 
   def mono_backdrops(self) -> List[Dict[str, str]]:
     data = self.get_json("backdrops.json", optional=True)
@@ -293,11 +306,14 @@ class GiftsCDN:
         f"/{urllib.parse.quote(model_name)}.tgs"
     )
 
-  def pattern_url(self, gift_name: str, pattern_name: str) -> str:
-    return (
-        f"{BASE_URL}/patterns/{urllib.parse.quote(gift_name)}"
-        f"/png/{urllib.parse.quote(pattern_name)}.png"
-    )
+  def pattern_urls(self, pattern_name: str, gift_name: str = "") -> List[str]:
+    enc_pat = urllib.parse.quote(pattern_name)
+    urls = [f"{BASE_URL}/patterns/png/{enc_pat}.png"]
+    if gift_name:
+      urls.append(
+          f"{BASE_URL}/patterns/{urllib.parse.quote(gift_name)}/png/{enc_pat}.png"
+      )
+    return urls
 
   def original_urls(self, gift_id: str, gift_name: str) -> List[str]:
     urls: List[str] = []
@@ -448,7 +464,7 @@ async def send_gift_menu(
     page: int = 0,
 ) -> InlineKeyboardMarkup:
   models = cdn.models(gname, gid)
-  pats_count = len(cdn.patterns(gname, gid))
+  pats_count = len(cdn.all_patterns())
   per_page = 8
   pages = max(1, (len(models) + per_page - 1) // per_page)
   page = max(0, min(page, pages - 1))
@@ -461,7 +477,7 @@ async def send_gift_menu(
           ),
           InlineKeyboardButton(
               tr(context, "btn_patterns", count=pats_count),
-              callback_data=f"pats|{gid}|0",
+              callback_data="allpats|0",
           ),
       ],
       [
@@ -561,25 +577,14 @@ async def random_cmd(
 async def patterns_cmd(
     update: Update, context: ContextTypes.DEFAULT_TYPE
 ) -> None:
-  query = " ".join(context.args).strip()
-  if not query:
-    await update.message.reply_text(tr(context, "patterns_usage"))
-    return
-  matches = cdn.search(query, limit=1)
-  if not matches:
-    await update.message.reply_text(tr(context, "not_found"))
-    return
-  gid, gname = matches[0]
-  pats = cdn.patterns(gname, gid)
+  pats = cdn.all_patterns()
   if not pats:
-    await update.message.reply_text(
-        tr(context, "no_patterns", gift=gname), parse_mode="Markdown"
-    )
+    await update.message.reply_text(tr(context, "no_patterns"))
     return
   items = [(str(i), p) for i, p in enumerate(pats)]
   await update.message.reply_text(
-      tr(context, "patterns_title", gift=gname, count=len(pats)),
-      reply_markup=paged_keyboard(items, 0, f"pat|{gid}", f"ppg|{gid}"),
+      tr(context, "patterns_title", count=len(pats)),
+      reply_markup=paged_keyboard(items, 0, "allpat", "allppg"),
       parse_mode="Markdown",
   )
 
@@ -604,6 +609,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
           context,
           "stats",
           gifts=len(cdn.gifts()),
+          patterns=len(cdn.all_patterns()),
           mono=len(cdn.mono_backdrops()),
       )
   )
@@ -614,7 +620,12 @@ async def refresh_cmd(
 ) -> None:
   cdn.clear()
   await update.message.reply_text(
-      tr(context, "refreshed", gifts=len(cdn.gifts()))
+      tr(
+          context,
+          "refreshed",
+          gifts=len(cdn.gifts()),
+          patterns=len(cdn.all_patterns()),
+      )
   )
 
 
@@ -726,40 +737,38 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             [cdn.model_url(gname, m)],
             tr(context, "model_label", gift=gname, model=m),
         )
-    elif action == "pats":
-      gid, page = parts[1], int(parts[2])
-      gname = cdn.gifts().get(gid, "")
-      pats = cdn.patterns(gname, gid)
+    elif action == "allpats":
+      page = int(parts[1])
+      pats = cdn.all_patterns()
       if not pats:
         await q.answer(tr(context, "alert_no_patterns"), show_alert=True)
         return
       items = [(str(i), p) for i, p in enumerate(pats)]
       await q.answer()
       await q.message.reply_text(
-          tr(context, "patterns_menu_title", gift=gname, count=len(pats)),
-          reply_markup=paged_keyboard(items, page, f"pat|{gid}", f"ppg|{gid}"),
+          tr(context, "patterns_title", count=len(pats)),
+          reply_markup=paged_keyboard(items, page, "allpat", "allppg"),
           parse_mode="Markdown",
       )
-    elif action == "ppg":
-      gid, page = parts[1], int(parts[2])
-      gname = cdn.gifts().get(gid, "")
-      items = [(str(i), p) for i, p in enumerate(cdn.patterns(gname, gid))]
+    elif action == "allppg":
+      page = int(parts[1])
+      pats = cdn.all_patterns()
+      items = [(str(i), p) for i, p in enumerate(pats)]
       await q.answer()
       await q.edit_message_reply_markup(
-          reply_markup=paged_keyboard(items, page, f"pat|{gid}", f"ppg|{gid}")
+          reply_markup=paged_keyboard(items, page, "allpat", "allppg")
       )
-    elif action == "pat":
-      gid, idx = parts[1], int(parts[2])
-      gname = cdn.gifts().get(gid, "")
-      pats = cdn.patterns(gname, gid)
+    elif action == "allpat":
+      idx = int(parts[1])
+      pats = cdn.all_patterns()
       if 0 <= idx < len(pats):
         p = pats[idx]
         await q.answer()
         await send_photo_or_link(
             q.message,
             context,
-            [cdn.pattern_url(gname, p)],
-            tr(context, "pattern_label", gift=gname, pattern=p),
+            cdn.pattern_urls(p),
+            tr(context, "pattern_label", pattern=p),
         )
   except TimedOut:
     logger.warning("Telegram request timed out on callback %s", q.data)
