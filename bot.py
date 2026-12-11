@@ -73,14 +73,22 @@ class GiftsCDN:
 
   def models(self, gift_name: str) -> List[str]:
     docs = self.get_json("documents.json")
-    if isinstance(docs, dict) and isinstance(docs.get(gift_name), dict):
-      return list(docs[gift_name].keys())
+    if isinstance(docs, dict):
+      entry = docs.get(gift_name)
+      if isinstance(entry, dict):
+        return list(entry.keys())
+      if isinstance(entry, list):
+        return [str(x) for x in entry]
     return []
 
   def patterns(self, gift_name: str) -> List[str]:
     data = self.get_json("patterns.json")
-    if isinstance(data, dict) and isinstance(data.get(gift_name), dict):
-      return list(data[gift_name].keys())
+    if isinstance(data, dict):
+      entry = data.get(gift_name)
+      if isinstance(entry, dict):
+        return list(entry.keys())
+      if isinstance(entry, list):
+        return [str(x) for x in entry]
     return []
 
   def mono_backdrops(self) -> List[Dict[str, str]]:
@@ -110,8 +118,13 @@ class GiftsCDN:
         f"/png/{urllib.parse.quote(pattern_name)}.png"
     )
 
-  def original_url(self, gift_id: str) -> str:
-    return f"{BASE_URL}/originals/{gift_id}.png"
+  def original_urls(self, gift_id: str, gift_name: str) -> List[str]:
+    urls: List[str] = []
+    if gift_name:
+      urls.append(self.model_url(gift_name, "Original"))
+    if gift_id:
+      urls.append(f"{BASE_URL}/originals/{gift_id}.png")
+    return urls
 
   def fetch_image(self, url: str) -> Optional[BytesIO]:
     try:
@@ -124,6 +137,13 @@ class GiftsCDN:
     except Exception as e:
       logger.warning("Failed image fetch %s: %s", url, e)
     return None
+
+  def fetch_first_image(self, urls: List[str]) -> Tuple[Optional[BytesIO], str]:
+    for url in urls:
+      img = self.fetch_image(url)
+      if img is not None:
+        return img, url
+    return None, urls[0] if urls else ""
 
   def search(self, query: str, limit: int = 8) -> List[Tuple[str, str]]:
     q = query.strip().lower()
@@ -141,13 +161,16 @@ class GiftsCDN:
 cdn = GiftsCDN()
 
 
-async def send_photo_or_link(message: Any, url: str, caption: str) -> None:
-  img = cdn.fetch_image(url)
+async def send_photo_or_link(
+    message: Any, urls: List[str], label: str
+) -> None:
+  img, used_url = cdn.fetch_first_image(urls)
+  caption = f"{label}\n`{used_url}`" if used_url else label
   if img is not None:
     await message.reply_photo(photo=img, caption=caption, parse_mode="Markdown")
   else:
     await message.reply_text(
-        f"{caption}\n_(Direct image unavailable, check link above)_",
+        f"{caption}\n_(No image found on CDN for this item)_",
         parse_mode="Markdown",
     )
 
@@ -282,12 +305,17 @@ async def random_cmd(
   models = cdn.models(gname)
   if models:
     m = random.choice(models)
-    url = cdn.model_url(gname, m)
-    cap = f"🎲 *{gname}* — *{m}*\n`{url}`"
+    await send_photo_or_link(
+        update.message,
+        [cdn.model_url(gname, m)],
+        f"🎲 *{gname}* — *{m}*",
+    )
   else:
-    url = cdn.original_url(gid)
-    cap = f"🎲 *{gname}* (Original)\n`{url}`"
-  await send_photo_or_link(update.message, url, cap)
+    await send_photo_or_link(
+        update.message,
+        cdn.original_urls(gid, gname),
+        f"🎲 *{gname}* (Original)",
+    )
 
 
 async def patterns_cmd(
@@ -395,10 +423,11 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "orig":
       gid = parts[1]
       gname = cdn.gifts().get(gid, gid)
-      url = cdn.original_url(gid)
       await q.answer()
       await send_photo_or_link(
-          q.message, url, f"📦 *{gname}* (Original)\n`{url}`"
+          q.message,
+          cdn.original_urls(gid, gname),
+          f"📦 *{gname}* (Original)",
       )
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
@@ -406,10 +435,11 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       models = cdn.models(gname)
       if 0 <= idx < len(models):
         m = models[idx]
-        url = cdn.model_url(gname, m)
         await q.answer()
         await send_photo_or_link(
-            q.message, url, f"🎁 *{gname}* — *{m}*\n`{url}`"
+            q.message,
+            [cdn.model_url(gname, m)],
+            f"🎁 *{gname}* — *{m}*",
         )
     elif action == "pats":
       gid, page = parts[1], int(parts[2])
@@ -439,10 +469,11 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       pats = cdn.patterns(gname)
       if 0 <= idx < len(pats):
         p = pats[idx]
-        url = cdn.pattern_url(gname, p)
         await q.answer()
         await send_photo_or_link(
-            q.message, url, f"🎨 *{gname}* — *{p}*\n`{url}`"
+            q.message,
+            [cdn.pattern_url(gname, p)],
+            f"🎨 *{gname}* — *{p}*",
         )
   except Exception as e:
     logger.exception("Callback error")
