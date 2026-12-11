@@ -32,6 +32,104 @@ MONO_WORDS = (
     "slate",
 )
 
+TEXTS: Dict[str, Dict[str, str]] = {
+    "ru": {
+        "start": (
+            "Отправь название или ID подарка для поиска.\n"
+            "Команды:\n"
+            "/list — список всех подарков\n"
+            "/random — случайный подарок и модель\n"
+            "/patterns <подарок> — паттерны подарка\n"
+            "/mono — монохромные фоны\n"
+            "/stats — статистика базы\n"
+            "/refresh — обновить кеш CDN\n"
+            "/lang — сменить язык (RU / EN)"
+        ),
+        "choose_lang": "🌐 Выбери язык / Choose language:",
+        "lang_set": "✅ Язык переключён на *Русский*.",
+        "gifts_title": "📚 Подарки ({count}):",
+        "no_gifts": "Подарки не найдены.",
+        "random_model": "🎲 *{gift}* — *{model}*",
+        "random_orig": "🎲 *{gift}* (Оригинал)",
+        "patterns_usage": "Использование: /patterns <название подарка>",
+        "not_found": "Подарок не найден.",
+        "nothing_found": "Ничего не найдено.",
+        "choose_gift": "Выберите подарок:",
+        "no_patterns": "Для {gift} паттернов нет.",
+        "patterns_title": "🎨 Паттерны для *{gift}* ({count}):",
+        "patterns_menu_title": "🎨 Паттерны *{gift}*:",
+        "no_mono": "Монохромные фоны не найдены.",
+        "mono_title": "⚫️ Монохромные фоны ({count}):\n{lines}",
+        "stats": "Подарков: {gifts}\nМонохромных фонов: {mono}",
+        "refreshed": "Кеш обновлён. Подарков: {gifts}",
+        "gift_menu": "🎁 *{gift}* (`{gid}`) — моделей: {count}",
+        "btn_original": "📦 Оригинал",
+        "btn_patterns": "🎨 Паттерны",
+        "btn_lang": "🌐 Язык",
+        "orig_label": "📦 *{gift}* (Оригинал)",
+        "model_label": "🎁 *{gift}* — *{model}*",
+        "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "img_missing": "_(Картинка на CDN не найдена, проверьте ссылку выше)_",
+        "alert_not_found": "Не найдено",
+        "alert_no_patterns": "Паттернов нет",
+        "alert_error": "Ошибка",
+        "err_prefix": "Ошибка: {err}",
+    },
+    "en": {
+        "start": (
+            "Send a gift name or ID to search.\n"
+            "Commands:\n"
+            "/list — all gifts\n"
+            "/random — random gift & model\n"
+            "/patterns <gift> — gift patterns\n"
+            "/mono — monochrome backdrops\n"
+            "/stats — index counts\n"
+            "/refresh — reload CDN cache\n"
+            "/lang — switch language (RU / EN)"
+        ),
+        "choose_lang": "🌐 Choose language / Выбери язык:",
+        "lang_set": "✅ Language switched to *English*.",
+        "gifts_title": "📚 Gifts ({count}):",
+        "no_gifts": "No gifts found.",
+        "random_model": "🎲 *{gift}* — *{model}*",
+        "random_orig": "🎲 *{gift}* (Original)",
+        "patterns_usage": "Usage: /patterns <gift name>",
+        "not_found": "Gift not found.",
+        "nothing_found": "Nothing found.",
+        "choose_gift": "Choose a gift:",
+        "no_patterns": "No patterns for {gift}.",
+        "patterns_title": "🎨 Patterns for *{gift}* ({count}):",
+        "patterns_menu_title": "🎨 *{gift}* patterns:",
+        "no_mono": "No monochrome backdrops found.",
+        "mono_title": "⚫️ Monochrome backdrops ({count}):\n{lines}",
+        "stats": "Gifts: {gifts}\nMono backdrops: {mono}",
+        "refreshed": "Cache refreshed. Gifts: {gifts}",
+        "gift_menu": "🎁 *{gift}* (`{gid}`) — {count} models",
+        "btn_original": "📦 Original",
+        "btn_patterns": "🎨 Patterns",
+        "btn_lang": "🌐 Language",
+        "orig_label": "📦 *{gift}* (Original)",
+        "model_label": "🎁 *{gift}* — *{model}*",
+        "pattern_label": "🎨 *{gift}* — *{pattern}*",
+        "img_missing": "_(Direct image unavailable, check link above)_",
+        "alert_not_found": "Not found",
+        "alert_no_patterns": "No patterns",
+        "alert_error": "Error",
+        "err_prefix": "Error: {err}",
+    },
+}
+
+
+def get_lang(context: ContextTypes.DEFAULT_TYPE) -> str:
+  lang = context.user_data.get("lang", "ru") if context and context.user_data else "ru"
+  return lang if lang in TEXTS else "ru"
+
+
+def tr(context: ContextTypes.DEFAULT_TYPE, key: str, **kwargs: Any) -> str:
+  lang = get_lang(context)
+  template = TEXTS[lang].get(key, TEXTS["ru"].get(key, key))
+  return template.format(**kwargs) if kwargs else template
+
 
 class HealthHandler(BaseHTTPRequestHandler):
 
@@ -99,7 +197,7 @@ class GiftsCDN:
     for item in data:
       if not isinstance(item, dict):
         continue
-      name = str(item.get("name", "Фон"))
+      name = str(item.get("name", "Backdrop"))
       center = str(item.get("centerColor", ""))
       edge = str(item.get("edgeColor", ""))
       if any(w in name.lower() for w in MONO_WORDS):
@@ -161,8 +259,20 @@ class GiftsCDN:
 cdn = GiftsCDN()
 
 
+def lang_keyboard() -> InlineKeyboardMarkup:
+  return InlineKeyboardMarkup([
+      [
+          InlineKeyboardButton("🇷🇺 Русский", callback_data="lang|ru"),
+          InlineKeyboardButton("🇬🇧 English", callback_data="lang|en"),
+      ]
+  ])
+
+
 async def send_photo_or_link(
-    message: Any, urls: List[str], label: str
+    message: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    urls: List[str],
+    label: str,
 ) -> None:
   img, used_url = cdn.fetch_first_image(urls)
   caption = f"{label}\n`{used_url}`" if used_url else label
@@ -170,7 +280,7 @@ async def send_photo_or_link(
     await message.reply_photo(photo=img, caption=caption, parse_mode="Markdown")
   else:
     await message.reply_text(
-        f"{caption}\n_(Картинка на CDN не найдена, проверьте ссылку выше)_",
+        f"{caption}\n{tr(context, 'img_missing')}",
         parse_mode="Markdown",
     )
 
@@ -218,7 +328,11 @@ def paged_keyboard(
 
 
 async def send_gift_menu(
-    message: Any, gid: str, gname: str, page: int = 0
+    message: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    gid: str,
+    gname: str,
+    page: int = 0,
 ) -> InlineKeyboardMarkup:
   models = cdn.models(gname)
   per_page = 8
@@ -228,8 +342,12 @@ async def send_gift_menu(
 
   rows: List[List[InlineKeyboardButton]] = [
       [
-          InlineKeyboardButton("📦 Оригинал", callback_data=f"orig|{gid}"),
-          InlineKeyboardButton("🎨 Паттерны", callback_data=f"pats|{gid}|0"),
+          InlineKeyboardButton(
+              tr(context, "btn_original"), callback_data=f"orig|{gid}"
+          ),
+          InlineKeyboardButton(
+              tr(context, "btn_patterns"), callback_data=f"pats|{gid}|0"
+          ),
       ]
   ]
   for i in range(0, len(chunk), 2):
@@ -266,7 +384,7 @@ async def send_gift_menu(
   kb = InlineKeyboardMarkup(rows)
   if message is not None:
     await message.reply_text(
-        f"🎁 *{gname}* (`{gid}`) — моделей: {len(models)}",
+        tr(context, "gift_menu", gift=gname, gid=gid, count=len(models)),
         reply_markup=kb,
         parse_mode="Markdown",
     )
@@ -274,22 +392,22 @@ async def send_gift_menu(
 
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+  kb = InlineKeyboardMarkup(
+      [[InlineKeyboardButton(tr(context, "btn_lang"), callback_data="lang_menu")]]
+  )
+  await update.message.reply_text(tr(context, "start"), reply_markup=kb)
+
+
+async def lang_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
   await update.message.reply_text(
-      "Отправь название или ID подарка для поиска.\n"
-      "Команды:\n"
-      "/list — список всех подарков\n"
-      "/random — случайный подарок и модель\n"
-      "/patterns <подарок> — паттерны подарка\n"
-      "/mono — монохромные фоны\n"
-      "/stats — статистика базы\n"
-      "/refresh — обновить кеш CDN"
+      tr(context, "choose_lang"), reply_markup=lang_keyboard()
   )
 
 
 async def list_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
   items = sorted(cdn.gifts().items(), key=lambda x: x[1].lower())
   await update.message.reply_text(
-      f"📚 Подарки ({len(items)}):",
+      tr(context, "gifts_title", count=len(items)),
       reply_markup=paged_keyboard(items, 0, "sel", "lpg"),
   )
 
@@ -299,7 +417,7 @@ async def random_cmd(
 ) -> None:
   items = list(cdn.gifts().items())
   if not items:
-    await update.message.reply_text("Подарки не найдены.")
+    await update.message.reply_text(tr(context, "no_gifts"))
     return
   gid, gname = random.choice(items)
   models = cdn.models(gname)
@@ -307,14 +425,16 @@ async def random_cmd(
     m = random.choice(models)
     await send_photo_or_link(
         update.message,
+        context,
         [cdn.model_url(gname, m)],
-        f"🎲 *{gname}* — *{m}*",
+        tr(context, "random_model", gift=gname, model=m),
     )
   else:
     await send_photo_or_link(
         update.message,
+        context,
         cdn.original_urls(gid, gname),
-        f"🎲 *{gname}* (Оригинал)",
+        tr(context, "random_orig", gift=gname),
     )
 
 
@@ -323,20 +443,20 @@ async def patterns_cmd(
 ) -> None:
   query = " ".join(context.args).strip()
   if not query:
-    await update.message.reply_text("Использование: /patterns <название подарка>")
+    await update.message.reply_text(tr(context, "patterns_usage"))
     return
   matches = cdn.search(query, limit=1)
   if not matches:
-    await update.message.reply_text("Подарок не найден.")
+    await update.message.reply_text(tr(context, "not_found"))
     return
   gid, gname = matches[0]
   pats = cdn.patterns(gname)
   if not pats:
-    await update.message.reply_text(f"Для {gname} паттернов нет.")
+    await update.message.reply_text(tr(context, "no_patterns", gift=gname))
     return
   items = [(str(i), p) for i, p in enumerate(pats)]
   await update.message.reply_text(
-      f"🎨 Паттерны для *{gname}* ({len(pats)}):",
+      tr(context, "patterns_title", gift=gname, count=len(pats)),
       reply_markup=paged_keyboard(items, 0, f"pat|{gid}", f"ppg|{gid}"),
       parse_mode="Markdown",
   )
@@ -345,20 +465,25 @@ async def patterns_cmd(
 async def mono_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
   bds = cdn.mono_backdrops()
   if not bds:
-    await update.message.reply_text("Монохромные фоны не найдены.")
+    await update.message.reply_text(tr(context, "no_mono"))
     return
-  lines = [
+  lines = "\n".join(
       f"• *{b['name']}*: `{b['center']}` → `{b['edge']}`" for b in bds[:25]
-  ]
+  )
   await update.message.reply_text(
-      f"⚫️ Монохромные фоны ({len(bds)}):\n" + "\n".join(lines),
+      tr(context, "mono_title", count=len(bds), lines=lines),
       parse_mode="Markdown",
   )
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
   await update.message.reply_text(
-      f"Подарков: {len(cdn.gifts())}\nМонохромных фонов: {len(cdn.mono_backdrops())}"
+      tr(
+          context,
+          "stats",
+          gifts=len(cdn.gifts()),
+          mono=len(cdn.mono_backdrops()),
+      )
   )
 
 
@@ -367,7 +492,7 @@ async def refresh_cmd(
 ) -> None:
   cdn.clear()
   await update.message.reply_text(
-      f"Кеш обновлён. Подарков: {len(cdn.gifts())}"
+      tr(context, "refreshed", gifts=len(cdn.gifts()))
   )
 
 
@@ -376,17 +501,17 @@ async def text_search(
 ) -> None:
   matches = cdn.search(update.message.text or "")
   if not matches:
-    await update.message.reply_text("Ничего не найдено.")
+    await update.message.reply_text(tr(context, "nothing_found"))
     return
   if len(matches) == 1:
-    await send_gift_menu(update.message, matches[0][0], matches[0][1])
+    await send_gift_menu(update.message, context, matches[0][0], matches[0][1])
     return
   rows = [
       [InlineKeyboardButton(f"{gname} ({gid})", callback_data=f"sel|{gid}")]
       for gid, gname in matches
   ]
   await update.message.reply_text(
-      "Выберите подарок:", reply_markup=InlineKeyboardMarkup(rows)
+      tr(context, "choose_gift"), reply_markup=InlineKeyboardMarkup(rows)
   )
 
 
@@ -398,11 +523,25 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await q.answer()
     return
 
+  if q.data == "lang_menu":
+    await q.answer()
+    await q.message.reply_text(
+        tr(context, "choose_lang"), reply_markup=lang_keyboard()
+    )
+    return
+
   parts = q.data.split("|")
   action = parts[0]
 
   try:
-    if action == "lpg":
+    if action == "lang":
+      chosen = parts[1] if len(parts) > 1 and parts[1] in TEXTS else "ru"
+      context.user_data["lang"] = chosen
+      await q.answer()
+      await q.edit_message_text(
+          tr(context, "lang_set"), parse_mode="Markdown"
+      )
+    elif action == "lpg":
       items = sorted(cdn.gifts().items(), key=lambda x: x[1].lower())
       await q.answer()
       await q.edit_message_reply_markup(
@@ -412,14 +551,14 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       gid = parts[1]
       gname = cdn.gifts().get(gid)
       if not gname:
-        await q.answer("Не найдено", show_alert=True)
+        await q.answer(tr(context, "alert_not_found"), show_alert=True)
         return
       await q.answer()
-      await send_gift_menu(q.message, gid, gname)
+      await send_gift_menu(q.message, context, gid, gname)
     elif action == "mpg":
       gid, page = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
-      kb = await send_gift_menu(None, gid, gname, page=page)
+      kb = await send_gift_menu(None, context, gid, gname, page=page)
       await q.answer()
       await q.edit_message_reply_markup(reply_markup=kb)
     elif action == "orig":
@@ -428,8 +567,9 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       await q.answer()
       await send_photo_or_link(
           q.message,
+          context,
           cdn.original_urls(gid, gname),
-          f"📦 *{gname}* (Оригинал)",
+          tr(context, "orig_label", gift=gname),
       )
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
@@ -440,20 +580,21 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await send_photo_or_link(
             q.message,
+            context,
             [cdn.model_url(gname, m)],
-            f"🎁 *{gname}* — *{m}*",
+            tr(context, "model_label", gift=gname, model=m),
         )
     elif action == "pats":
       gid, page = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
       pats = cdn.patterns(gname)
       if not pats:
-        await q.answer("Паттернов нет", show_alert=True)
+        await q.answer(tr(context, "alert_no_patterns"), show_alert=True)
         return
       items = [(str(i), p) for i, p in enumerate(pats)]
       await q.answer()
       await q.message.reply_text(
-          f"🎨 Паттерны *{gname}*:",
+          tr(context, "patterns_menu_title", gift=gname),
           reply_markup=paged_keyboard(items, page, f"pat|{gid}", f"ppg|{gid}"),
           parse_mode="Markdown",
       )
@@ -474,14 +615,15 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await q.answer()
         await send_photo_or_link(
             q.message,
+            context,
             [cdn.pattern_url(gname, p)],
-            f"🎨 *{gname}* — *{p}*",
+            tr(context, "pattern_label", gift=gname, pattern=p),
         )
   except Exception as e:
     logger.exception("Ошибка callback")
-    await q.answer("Ошибка", show_alert=True)
+    await q.answer(tr(context, "alert_error"), show_alert=True)
     if q.message:
-      await q.message.reply_text(f"Ошибка: {e}")
+      await q.message.reply_text(tr(context, "err_prefix", err=e))
 
 
 def main() -> None:
@@ -493,6 +635,7 @@ def main() -> None:
 
   app = Application.builder().token(token).build()
   app.add_handler(CommandHandler("start", start_cmd))
+  app.add_handler(CommandHandler("lang", lang_cmd))
   app.add_handler(CommandHandler("list", list_cmd))
   app.add_handler(CommandHandler("random", random_cmd))
   app.add_handler(CommandHandler("patterns", patterns_cmd))
