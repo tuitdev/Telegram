@@ -1,10 +1,11 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 import logging
 import os
 import random
 import threading
 import urllib.parse
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import requests
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
@@ -53,6 +54,7 @@ class GiftsCDN:
 
   def __init__(self) -> None:
     self.session = requests.Session()
+    self.session.headers.update({"User-Agent": "Mozilla/5.0"})
     self.cache: Dict[str, Any] = {}
 
   def clear(self) -> None:
@@ -111,6 +113,18 @@ class GiftsCDN:
   def original_url(self, gift_id: str) -> str:
     return f"{BASE_URL}/originals/{gift_id}.png"
 
+  def fetch_image(self, url: str) -> Optional[BytesIO]:
+    try:
+      resp = self.session.get(url, timeout=12)
+      ctype = resp.headers.get("Content-Type", "").lower()
+      if resp.status_code == 200 and resp.content and "image/" in ctype:
+        bio = BytesIO(resp.content)
+        bio.name = "gift.png"
+        return bio
+    except Exception as e:
+      logger.warning("Failed image fetch %s: %s", url, e)
+    return None
+
   def search(self, query: str, limit: int = 8) -> List[Tuple[str, str]]:
     q = query.strip().lower()
     if not q:
@@ -125,6 +139,17 @@ class GiftsCDN:
 
 
 cdn = GiftsCDN()
+
+
+async def send_photo_or_link(message: Any, url: str, caption: str) -> None:
+  img = cdn.fetch_image(url)
+  if img is not None:
+    await message.reply_photo(photo=img, caption=caption, parse_mode="Markdown")
+  else:
+    await message.reply_text(
+        f"{caption}\n_(Direct image unavailable, check link above)_",
+        parse_mode="Markdown",
+    )
 
 
 def paged_keyboard(
@@ -155,18 +180,14 @@ def paged_keyboard(
     nav: List[InlineKeyboardButton] = []
     if page > 0:
       nav.append(
-          InlineKeyboardButton(
-              "⬅️", callback_data=f"{page_prefix}|{page - 1}"
-          )
+          InlineKeyboardButton("⬅️", callback_data=f"{page_prefix}|{page - 1}")
       )
     nav.append(
         InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop")
     )
     if page < pages - 1:
       nav.append(
-          InlineKeyboardButton(
-              "➡️", callback_data=f"{page_prefix}|{page + 1}"
-          )
+          InlineKeyboardButton("➡️", callback_data=f"{page_prefix}|{page + 1}")
       )
     rows.append(nav)
 
@@ -208,18 +229,14 @@ async def send_gift_menu(
     nav: List[InlineKeyboardButton] = []
     if page > 0:
       nav.append(
-          InlineKeyboardButton(
-              "⬅️", callback_data=f"mpg|{gid}|{page - 1}"
-          )
+          InlineKeyboardButton("⬅️", callback_data=f"mpg|{gid}|{page - 1}")
       )
     nav.append(
         InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop")
     )
     if page < pages - 1:
       nav.append(
-          InlineKeyboardButton(
-              "➡️", callback_data=f"mpg|{gid}|{page + 1}"
-          )
+          InlineKeyboardButton("➡️", callback_data=f"mpg|{gid}|{page + 1}")
       )
     rows.append(nav)
 
@@ -270,7 +287,7 @@ async def random_cmd(
   else:
     url = cdn.original_url(gid)
     cap = f"🎲 *{gname}* (Original)\n`{url}`"
-  await update.message.reply_photo(photo=url, caption=cap, parse_mode="Markdown")
+  await send_photo_or_link(update.message, url, cap)
 
 
 async def patterns_cmd(
@@ -380,10 +397,8 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       gname = cdn.gifts().get(gid, gid)
       url = cdn.original_url(gid)
       await q.answer()
-      await q.message.reply_photo(
-          photo=url,
-          caption=f"📦 *{gname}* (Original)\n`{url}`",
-          parse_mode="Markdown",
+      await send_photo_or_link(
+          q.message, url, f"📦 *{gname}* (Original)\n`{url}`"
       )
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
@@ -393,10 +408,8 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         m = models[idx]
         url = cdn.model_url(gname, m)
         await q.answer()
-        await q.message.reply_photo(
-            photo=url,
-            caption=f"🎁 *{gname}* — *{m}*\n`{url}`",
-            parse_mode="Markdown",
+        await send_photo_or_link(
+            q.message, url, f"🎁 *{gname}* — *{m}*\n`{url}`"
         )
     elif action == "pats":
       gid, page = parts[1], int(parts[2])
@@ -428,10 +441,8 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         p = pats[idx]
         url = cdn.pattern_url(gname, p)
         await q.answer()
-        await q.message.reply_photo(
-            photo=url,
-            caption=f"🎨 *{gname}* — *{p}*\n`{url}`",
-            parse_mode="Markdown",
+        await send_photo_or_link(
+            q.message, url, f"🎨 *{gname}* — *{p}*\n`{url}`"
         )
   except Exception as e:
     logger.exception("Callback error")
