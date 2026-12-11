@@ -8,7 +8,9 @@ import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 import requests
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import TimedOut
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.request import HTTPXRequest
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -65,12 +67,11 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "gift_menu": "🎁 *{gift}* (`{gid}`) — моделей: {count}",
         "btn_original": "📦 Оригинал",
         "btn_patterns": "🎨 Паттерны",
-        "btn_tgs_orig": "🎞 TGS Оригинал",
+        "btn_tgs_orig": "🎞 Стикер Оригинал (.tgs)",
         "btn_lang": "🌐 Язык",
         "orig_label": "📦 *{gift}* (Оригинал)",
         "model_label": "🎁 *{gift}* — *{model}*",
         "pattern_label": "🎨 *{gift}* — *{pattern}*",
-        "tgs_caption": "🎞 Анимация (.tgs): *{label}*\n`{url}`",
         "tgs_missing": "🎞 Анимация (.tgs) не найдена на CDN:\n`{url}`",
         "img_missing": "_(Картинка на CDN не найдена, проверьте ссылку выше)_",
         "alert_not_found": "Не найдено",
@@ -110,12 +111,11 @@ TEXTS: Dict[str, Dict[str, str]] = {
         "gift_menu": "🎁 *{gift}* (`{gid}`) — {count} models",
         "btn_original": "📦 Original",
         "btn_patterns": "🎨 Patterns",
-        "btn_tgs_orig": "🎞 TGS Original",
+        "btn_tgs_orig": "🎞 Sticker Original (.tgs)",
         "btn_lang": "🌐 Language",
         "orig_label": "📦 *{gift}* (Original)",
         "model_label": "🎁 *{gift}* — *{model}*",
         "pattern_label": "🎨 *{gift}* — *{pattern}*",
-        "tgs_caption": "🎞 Animation (.tgs): *{label}*\n`{url}`",
         "tgs_missing": "🎞 .tgs animation not found on CDN:\n`{url}`",
         "img_missing": "_(Direct image unavailable, check link above)_",
         "alert_not_found": "Not found",
@@ -170,7 +170,7 @@ class GiftsCDN:
 
   def get_json(self, name: str) -> Any:
     if name not in self.cache:
-      resp = self.session.get(f"{BASE_URL}/{name}", timeout=10)
+      resp = self.session.get(f"{BASE_URL}/{name}", timeout=15)
       resp.raise_for_status()
       self.cache[name] = resp.json()
     return self.cache[name]
@@ -242,7 +242,7 @@ class GiftsCDN:
 
   def fetch_bytes(self, url: str) -> Optional[bytes]:
     try:
-      resp = self.session.get(url, timeout=12)
+      resp = self.session.get(url, timeout=20)
       if resp.status_code == 200 and resp.content:
         return resp.content
     except Exception as e:
@@ -251,7 +251,7 @@ class GiftsCDN:
 
   def fetch_image(self, url: str) -> Optional[BytesIO]:
     try:
-      resp = self.session.get(url, timeout=12)
+      resp = self.session.get(url, timeout=20)
       ctype = resp.headers.get("Content-Type", "").lower()
       if resp.status_code == 200 and resp.content and "image/" in ctype:
         bio = BytesIO(resp.content)
@@ -310,22 +310,17 @@ async def send_photo_or_link(
     )
 
 
-async def send_tgs_file(
+async def send_tgs_sticker(
     message: Any,
     context: ContextTypes.DEFAULT_TYPE,
     url: str,
-    label: str,
     filename: str,
 ) -> None:
   data = cdn.fetch_bytes(url)
   if data is not None and not data.lstrip().startswith(b"<"):
     bio = BytesIO(data)
     bio.name = filename if filename.endswith(".tgs") else f"{filename}.tgs"
-    await message.reply_document(
-        document=bio,
-        caption=tr(context, "tgs_caption", label=label, url=url),
-        parse_mode="Markdown",
-    )
+    await message.reply_sticker(sticker=bio)
   else:
     await message.reply_text(
         tr(context, "tgs_missing", url=url),
@@ -629,11 +624,10 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
       gname = cdn.gifts().get(gid, gid)
       url = cdn.model_tgs_url(gname, "Original")
       await q.answer()
-      await send_tgs_file(
+      await send_tgs_sticker(
           q.message,
           context,
           url,
-          f"{gname} — Original",
           f"{gname}_Original.tgs",
       )
     elif action == "mdl":
@@ -684,11 +678,19 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             [cdn.pattern_url(gname, p)],
             tr(context, "pattern_label", gift=gname, pattern=p),
         )
+  except TimedOut:
+    logger.warning("Telegram request timed out on callback %s", q.data)
   except Exception as e:
     logger.exception("Ошибка callback")
-    await q.answer(tr(context, "alert_error"), show_alert=True)
+    try:
+      await q.answer(tr(context, "alert_error"), show_alert=True)
+    except Exception:
+      pass
     if q.message:
-      await q.message.reply_text(tr(context, "err_prefix", err=e))
+      try:
+        await q.message.reply_text(tr(context, "err_prefix", err=e))
+      except Exception:
+        pass
 
 
 def main() -> None:
@@ -698,7 +700,13 @@ def main() -> None:
 
   threading.Thread(target=start_health_server, daemon=True).start()
 
-  app = Application.builder().token(token).build()
+  request = HTTPXRequest(
+      connect_timeout=15.0,
+      read_timeout=30.0,
+      write_timeout=30.0,
+      pool_timeout=15.0,
+  )
+  app = Application.builder().token(token).request(request).build()
   app.add_handler(CommandHandler("start", start_cmd))
   app.add_handler(CommandHandler("lang", lang_cmd))
   app.add_handler(CommandHandler("list", list_cmd))
