@@ -168,26 +168,26 @@ class GiftsCDN:
   def clear(self) -> None:
     self.cache.clear()
 
-  def get_json(self, name: str) -> Any:
-    if name not in self.cache:
-      resp = self.session.get(f"{BASE_URL}/{name}", timeout=15)
-      resp.raise_for_status()
-      self.cache[name] = resp.json()
-    return self.cache[name]
+  def get_json(self, path: str, optional: bool = False) -> Any:
+    if path not in self.cache:
+      try:
+        resp = self.session.get(f"{BASE_URL}/{path}", timeout=15)
+        if optional and resp.status_code == 404:
+          self.cache[path] = None
+          return None
+        resp.raise_for_status()
+        self.cache[path] = resp.json()
+      except Exception as e:
+        if optional:
+          logger.debug("Optional JSON %s unavailable: %s", path, e)
+          self.cache[path] = None
+          return None
+        raise
+    return self.cache[path]
 
   def gifts(self) -> Dict[str, str]:
     data = self.get_json("id-to-name.json")
     return data if isinstance(data, dict) else {}
-
-  def models(self, gift_name: str) -> List[str]:
-    docs = self.get_json("documents.json")
-    if isinstance(docs, dict):
-      entry = docs.get(gift_name)
-      if isinstance(entry, dict):
-        return list(entry.keys())
-      if isinstance(entry, list):
-        return [str(x) for x in entry]
-    return []
 
   def _extract_names(self, entry: Any) -> List[str]:
     if isinstance(entry, dict):
@@ -196,7 +196,12 @@ class GiftsCDN:
       names: List[str] = []
       for item in entry:
         if isinstance(item, dict):
-          val = item.get("name") or item.get("title") or item.get("pattern")
+          val = (
+              item.get("name")
+              or item.get("model")
+              or item.get("title")
+              or item.get("pattern")
+          )
           if val:
             names.append(str(val))
         elif item:
@@ -204,8 +209,49 @@ class GiftsCDN:
       return names
     return []
 
+  def models(self, gift_name: str, gift_id: str = "") -> List[str]:
+    cache_key = f"models_list::{gift_name}"
+    if cache_key in self.cache:
+      return self.cache[cache_key]
+
+    enc = urllib.parse.quote(gift_name)
+    for fname in ("models.json", "sorted.json"):
+      data = self.get_json(f"models/{enc}/{fname}", optional=True)
+      names = self._extract_names(data)
+      if names:
+        self.cache[cache_key] = names
+        return names
+
+    docs = self.get_json("documents.json", optional=True)
+    if isinstance(docs, dict):
+      entry = docs.get(gift_name)
+      names = self._extract_names(entry)
+      if names:
+        self.cache[cache_key] = names
+        return names
+
+      found: List[str] = []
+      seen = set()
+      lower_name = gift_name.strip().lower()
+      for _, doc in docs.items():
+        if not isinstance(doc, dict):
+          continue
+        d_gift = str(doc.get("gift", "")).strip().lower()
+        d_gid = str(doc.get("giftId", "")).strip()
+        if (lower_name and d_gift == lower_name) or (gift_id and d_gid == gift_id):
+          m = doc.get("model")
+          if m and str(m) not in seen:
+            seen.add(str(m))
+            found.append(str(m))
+      if found:
+        self.cache[cache_key] = found
+        return found
+
+    self.cache[cache_key] = []
+    return []
+
   def patterns(self, gift_name: str, gift_id: str = "") -> List[str]:
-    data = self.get_json("patterns.json")
+    data = self.get_json("patterns.json", optional=True)
     if isinstance(data, dict):
       for key in (gift_name, gift_id):
         if key and key in data:
@@ -221,7 +267,7 @@ class GiftsCDN:
     return []
 
   def mono_backdrops(self) -> List[Dict[str, str]]:
-    data = self.get_json("backdrops.json")
+    data = self.get_json("backdrops.json", optional=True)
     if not isinstance(data, list):
       return []
     result: List[Dict[str, str]] = []
@@ -401,7 +447,7 @@ async def send_gift_menu(
     gname: str,
     page: int = 0,
 ) -> InlineKeyboardMarkup:
-  models = cdn.models(gname)
+  models = cdn.models(gname, gid)
   pats_count = len(cdn.patterns(gname, gid))
   per_page = 8
   pages = max(1, (len(models) + per_page - 1) // per_page)
@@ -494,7 +540,7 @@ async def random_cmd(
     await update.message.reply_text(tr(context, "no_gifts"))
     return
   gid, gname = random.choice(items)
-  models = cdn.models(gname)
+  models = cdn.models(gname, gid)
   if models:
     m = random.choice(models)
     await send_photo_or_link(
@@ -662,7 +708,7 @@ async def button_cb(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "mdl":
       gid, idx = parts[1], int(parts[2])
       gname = cdn.gifts().get(gid, "")
-      models = cdn.models(gname)
+      models = cdn.models(gname, gid)
       if 0 <= idx < len(models):
         m = models[idx]
         await q.answer()
